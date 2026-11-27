@@ -9,7 +9,7 @@ async function logUsage(agent: string, res: any, ref: string | null = null) {
     const inTok = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
     const outTok = u.output_tokens ?? 0;
     const searches = u.server_tool_use?.web_search_requests ?? 0;
-    const pin = Number(Deno.env.get("PBM_PRICE_IN") ?? "3"), pout = Number(Deno.env.get("PBM_PRICE_OUT") ?? "15");
+    const pin = Number(Deno.env.get("PBM_PRICE_IN") ?? "1"), pout = Number(Deno.env.get("PBM_PRICE_OUT") ?? "5");
     const psearch = Number(Deno.env.get("PBM_PRICE_SEARCH") ?? "0.01");
     const cost = (inTok / 1e6) * pin + (outTok / 1e6) * pout + searches * psearch;
     const { createClient: cc } = await import("npm:@supabase/supabase-js@2");
@@ -19,7 +19,8 @@ async function logUsage(agent: string, res: any, ref: string | null = null) {
   } catch (_) { /* never let cost logging break an agent */ }
 }
 
-const MODEL = Deno.env.get("PBM_AGENT_MODEL") ?? "claude-sonnet-5";
+// 2026-11-27: cost cut - news agent moved from Sonnet to Haiku (PBM was ~90% of the Anthropic bill)
+const MODEL = Deno.env.get("PBM_NEWS_MODEL") ?? "claude-haiku-5-5";
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -160,7 +161,7 @@ Research both teams now. Return JSON:
 {"home":{"adjustment_pts":0,"confidence":0.5,"items":[{"player":"","category":"injury|personal|legal|off_field|coaching|locker_room|contract|travel|motivation|other","headline":"","summary":"","impact":"negative|positive|neutral","severity":1,"source_name":"","source_url":"","published":"YYYY-MM-DD"}]},
  "away":{...same...},"volatility":0.3,"game_brief":"4-6 sentence betting-focused preview of what matters in this game"}`;
 
-    const out = await claude(system, prompt, 6);   // 2026-11-14: 10 -> 6 searches so a run fits the time limit
+    const out = await claude(system, prompt, 4);   // 2026-11-27: 6 -> 4 searches to cut cost (was 10 -> 6 on 11-14)
     const clamp = (x: number) => Math.max(-3, Math.min(3, Number(x) || 0));
     const row = {
       game_id,
