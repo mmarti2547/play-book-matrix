@@ -67,9 +67,19 @@ def load_snaps(seasons):
     return pd.concat(out, ignore_index=True) if out else pd.DataFrame()
 
 
-def load_player_ids():
-    p = nfl.load_players().to_pandas()
-    return p[["gsis_id", "pfr_id"]].dropna().drop_duplicates("gsis_id")
+def load_player_ids(tries=4, wait_s=45):
+    # 2026-11-30: nflverse re-uploads players.parquet regularly; grabbing it mid-upload gives a broken file
+    # ("File out of specification: must end with PAR1") and failed the whole engine run. Retry before giving up.
+    import time
+    for i in range(tries):
+        try:
+            p = nfl.load_players().to_pandas()
+            return p[["gsis_id", "pfr_id"]].dropna().drop_duplicates("gsis_id")
+        except Exception as e:
+            if i == tries - 1:
+                raise
+            print(f"players file unavailable (try {i + 1}/{tries}): {e} - retrying in {wait_s}s")
+            time.sleep(wait_s)
 
 
 _num = re.compile(r"(-?\d+)")
