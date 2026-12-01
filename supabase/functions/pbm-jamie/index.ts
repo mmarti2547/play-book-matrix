@@ -390,8 +390,13 @@ async function run(sb: any, force: boolean) {
     // no player in two cards (one bad leg used to sink 2-3 parlays at once); 3-leg first, then 4 and 5 from what's left
     const used = new Set<string>();
     const pool = cands.filter((l) => l.our_prob >= 0.70).sort((a, b) => b.our_prob - a.our_prob);
+    // 2026-12-01 TIGER FIRST (Michael): his winning bets are receiving / yardage UNDERS. For each size, build from tiger legs
+    // only (side "no" on catches, receiving, rushing or rush+rec yards) first; fall back to the mixed pool only if no all-tiger
+    // set reaches 55%. Same 55% floor, same pairing rules.
+    const isTiger = (l: any) => l.side === "no" && ["rec", "rec_yds", "rush_yds", "rr_yds"].includes(l.stat);
     for (const n of [3, 4, 5]) {
-      const r = bestCombo(pool.filter((l) => !used.has(l.player_key)), n);
+      const free = pool.filter((l) => !used.has(l.player_key));
+      const r = bestCombo(free.filter(isTiger), n) ?? bestCombo(free, n);
       if (r) { out.push(toPar("safe", n, r, false)); for (const l of r.pick) used.add(l.player_key); }
     }
     // Big Coin Flip retired 2026-11-09: it never reaches a 55% chance (it hit 9 of 202).
