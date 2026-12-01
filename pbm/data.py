@@ -3,6 +3,7 @@ import re
 import numpy as np
 import pandas as pd
 import nflreadpy as nfl
+from pbm import nflretry  # noqa: F401  retries every nflverse download
 
 PBP_COLS = [
     "game_id", "season", "week", "season_type", "home_team", "away_team", "posteam", "defteam",

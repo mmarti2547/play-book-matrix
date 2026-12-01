@@ -9,6 +9,7 @@ import re
 import numpy as np
 import pandas as pd
 import nflreadpy as nfl
+from pbm import nflretry  # noqa: F401  retries every nflverse download
 
 from pbm import publish as P
 
