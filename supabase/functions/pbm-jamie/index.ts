@@ -178,6 +178,15 @@ async function run(sb: any, force: boolean) {
   const baseBy = new Map<string, any>((base ?? []).map((b: any) => [b.player_key, b]));
   const { data: priors } = await sb.from("jamie_market_prior").select("*").in("game_id", (games ?? []).map((g: any) => g.game_id));
   const priorBy = new Map<string, number>((priors ?? []).map((p: any) => [`${p.game_id}|${p.player_key}|${p.stat}`, Number(p.median)]));
+  // 2026-12-20 real hit rates: jamie_calibration = how often graded in-game legs actually hit, by leg type (tiger = catch/yardage
+  // unders) and price bucket, last 75 days. The chance shown is Kalshi's price + that bucket's measured bias (min 200 legs).
+  const { data: calib } = await sb.from("jamie_calibration").select("tiger,bucket,n,bias");
+  const calBy = new Map<string, number>((calib ?? []).filter((c: any) => Number(c.n) >= 200).map((c: any) => [`${c.tiger}|${c.bucket}`, Number(c.bias)]));
+  const isTigerLeg = (side: string, stat: string) => side === "no" && ["rec", "rec_yds", "rush_yds", "rr_yds"].includes(stat);
+  const realChance = (price: number, side: string, stat: string) => {
+    const bias = calBy.get(`${isTigerLeg(side, stat)}|${Math.min(9, Math.floor(price * 10))}`) ?? -0.01;
+    return Math.min(0.99, Math.max(0.02, price + bias));
+  };
 
   // ---- Kalshi player ladders
   type Rung = { ticker: string; strike: number; yes_ask: number; no_ask: number; yes_bid: number; no_bid: number };
@@ -272,7 +281,8 @@ async function run(sb: any, force: boolean) {
     if (!best) continue;
     // 2026-11-09 HONEST chance: on 19,000 graded legs, when our model was at or above Kalshi's price the leg hit at Kalshi's price
     // minus about 1 point (the model added nothing beyond the price). So the chance we show and grade on is the price - 1 pt.
-    best.our_prob = r2(Math.max(0.02, best.price - 0.01), 4);
+    // 2026-12-20: was a flat price - 1 pt for every leg; now the measured hit rate for this leg type at this price.
+    best.our_prob = r2(realChance(best.price, best.side, L.stat), 4);
     legs.push({ ...best, game_id: g.game_id, matchup: `${g.away_team} @ ${g.home_team}`, player_key: pk, player_name: L.name,
       team: pk.split("|")[0], stat: L.stat, grade: ck.state === "in" ? grade(best.our_prob, best.edge) : "PASS",   // graded in-game only
       current: now_v, projected: r2(proj, 1),
