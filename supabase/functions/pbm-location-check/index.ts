@@ -103,6 +103,29 @@ Deno.serve(async (req) => {
     const { data: loc } = await sb.from("kalshi_status").select("*").eq("key", "location").maybeSingle();
     const { data: probe } = await sb.from("kalshi_status").select("*").eq("key", "location_probe").maybeSingle();
     const now = new Date();
+
+    // Game-day pre-check (cron Thu/Sat/Sun/Mon morning): one test order. If Kalshi refuses it for
+    // location, email Michael right away and open a check cycle so the "verified ✓" email follows.
+    if (body.precheck) {
+      const t = await probeMarket();
+      if (!t) return json({ ok: false, error: "no test market found" });
+      const pr = await kalshi("POST", "/portfolio/events/orders", {
+        ticker: t, side: "bid", count: "1.00", price: "0.01", time_in_force: "immediate_or_cancel",
+        self_trade_prevention_type: "taker_at_cross", client_order_id: crypto.randomUUID(),
+      });
+      const poid = pr.data?.order?.order_id ?? pr.data?.order_id;
+      if (poid) await sb.from("watchdog_alerts").upsert({ key: `loctest:${poid}`, kind: "note", title: "PBM location test order", detail: t, resolved_at: now.toISOString() });
+      if (!pr.ok && isLocationErr(pr.data)) {
+        const sent = await emailOwner(sb, "⚠️ Verify your Kalshi location before today's games", "Kalshi location expired",
+          `Kalshi says your location check has <b>expired</b>, so Play Book Matrix bets will be refused until you re-verify.<br><br>Open the Kalshi app on your phone (or kalshi.com on the computer you bet from), open any market and allow the location check. You'll get a "Location verified ✓" email once it's working.<br><br>Checked ${etTime(now)} ET.`);
+        await sb.from("kalshi_status").upsert({ key: "location_probe", ok: false, failed_at: now.toISOString(), ok_at: probe?.ok_at ?? null, last_alert_at: now.toISOString(), detail: `game-day check: expired at ${etTime(now)} ET${sent ? ", email sent" : ", EMAIL FAILED"}` });
+        await sb.from("kalshi_status").update({ ok: false, failed_at: now.toISOString(), last_alert_at: now.toISOString() }).eq("key", "location");
+        return json({ ok: true, precheck: "expired", emailed: sent, ticker: t });
+      }
+      if (!pr.ok) return json({ ok: false, error: `test order error ${pr.status}: ${JSON.stringify(pr.data).slice(0, 200)}`, ticker: t });
+      await sb.from("kalshi_status").update({ ok: true, ok_at: now.toISOString(), detail: `game-day check OK ${etTime(now)} ET` }).eq("key", "location");
+      return json({ ok: true, precheck: "ok", ticker: t });
+    }
     const start = loc?.last_alert_at ? new Date(loc.last_alert_at) : null;
     if (!body.force) {
       if (!start || now.getTime() - start.getTime() > CYCLE_HOURS * 3600e3) return json({ ok: true, skipped: "no open check" });
@@ -132,13 +155,12 @@ Deno.serve(async (req) => {
     const oldEnough = start && now.getTime() - start.getTime() >= ASSUME_GOOD_AFTER_H * 3600e3;
     if (!sawFail && !oldEnough && !body.force) return json({ ok: true, location: "ok (not expired yet) - keep checking", ticker });
 
-    const good = new Date(now.getTime() + 7 * 864e5);
     const html = sawFail
-      ? `Your Kalshi location check is <b>verified</b> &#10003;. Play Book Matrix bets are working again - yours, Tyler's and the Auto Better's.<br><br>Confirmed ${etTime(now)} ET. It's good for 7 days (until about ${etTime(good)} ET).`
+      ? `Your Kalshi location check is <b>verified</b> &#10003;. Play Book Matrix bets are working again - yours, Tyler's and the Auto Better's.<br><br>Confirmed ${etTime(now)} ET. Kalshi's check usually lasts a few days; PBM re-checks it every game-day morning.`
       : `Kalshi is accepting orders, so your location check is <b>good</b> &#10003;. Play Book Matrix bets are working - yours, Tyler's and the Auto Better's.<br><br>Confirmed ${etTime(now)} ET.`;
     const sent = await emailOwner(sb, "Kalshi location verified ✓", "Location verified", html);
     await sb.from("kalshi_status").upsert({ key: "location_probe", ok: true, ok_at: now.toISOString(), failed_at: probe?.failed_at ?? null, last_alert_at: start?.toISOString() ?? null, detail: `verified ${etTime(now)} ET${sent ? ", email sent" : ", EMAIL FAILED"}` });
-    await sb.from("kalshi_status").update({ ok: true, ok_at: now.toISOString(), detail: `verified ${etTime(now)} ET by test order; good ~7 days` }).eq("key", "location");
+    await sb.from("kalshi_status").update({ ok: true, ok_at: now.toISOString(), detail: `verified ${etTime(now)} ET by test order` }).eq("key", "location");
     return json({ ok: true, location: "verified", emailed: sent, ticker, fill: r.data?.order?.fill_count_fp ?? r.data?.fill_count_fp ?? null });
   } catch (err) {
     return json({ ok: false, error: String(err instanceof Error ? err.message : err) }, 500);
