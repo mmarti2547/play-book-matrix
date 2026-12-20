@@ -151,7 +151,12 @@ Deno.serve(async (req) => {
     if (!r.ok) return json({ ok: false, error: `test order error ${r.status}: ${JSON.stringify(r.data).slice(0, 200)}`, ticker });
 
     // Kalshi accepted the order -> location is good right now
-    const sawFail = !!(probe?.failed_at && start && new Date(probe.failed_at) >= start);
+    // A refused bet marks kalshi_status.location failed (not location_probe) - count that too,
+    // otherwise a fix made right after a refused bet isn't confirmed until 4 h later.
+    const sawFail = !!(start && (
+      (probe?.failed_at && new Date(probe.failed_at) >= start) ||
+      (loc?.ok === false && loc?.failed_at && new Date(loc.failed_at) >= start)
+    ));
     const oldEnough = start && now.getTime() - start.getTime() >= ASSUME_GOOD_AFTER_H * 3600e3;
     if (!sawFail && !oldEnough && !body.force) return json({ ok: true, location: "ok (not expired yet) - keep checking", ticker });
 
