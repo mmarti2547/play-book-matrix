@@ -4,7 +4,9 @@
 // candles, and logs a pretend $10 trade when:
 //   PEAK rule (the one we're testing): UP price peaked in minutes 3-4 above 50c and has since dropped >= 15c  -> buy DOWN now
 //   DIP rule (control, expected to lose):  UP price bottomed in minutes 3-4 below 50c and bounced >= 15c       -> buy UP now
-// Entry = live ask at that moment + Kalshi fee. Later runs settle finished windows. Backtest said PEAK = +3% (not yet proven).
+//   LONGSHOT (mode "longshot", every minute): first minute a side's ask is <= 4c with 1-13 min left -> buy it (logged at all hours,
+//            us_day = weekday window opening 8:15a-4:15p ET; backtest: daytime ~break-even to positive, nights/weekends lose)
+// Entry = live ask at that moment + Kalshi fee (0.07*C*p*(1-p), rounded up once per order). Later runs settle finished windows.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const K = "https://api.elections.kalshi.com/trade-api/v2";
@@ -12,7 +14,7 @@ const SERIES: Record<string, string> = { BTC: "KXBTC15M", ETH: "KXETH15M", SOL: 
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json" } });
 const num = (v: unknown) => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
 const dollars = (d: unknown, c: unknown) => (num(d) != null ? Number(d) : num(c) != null ? Number(c) / 100 : null);
-const fee = (p: number) => Math.ceil(0.07 * p * (1 - p) * 100) / 100;
+const fee = (p: number) => 0.07 * p * (1 - p);   // per contract, unrounded; the order total is rounded up to the cent
 const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
 async function get(url: string) {
   const r = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "pbm-crypto15-paper" } });
@@ -29,7 +31,8 @@ async function settle(sb: any) {
     if (!["yes", "no"].includes(res)) continue;
     const won = (t.side === "UP") === (res === "yes");
     const contracts = Math.floor(10 / (Number(t.price) + Number(t.fee)));
-    const pnl = r4(contracts * ((won ? 1 : 0) - Number(t.price) - Number(t.fee)));
+    const feeTotal = Math.ceil(contracts * Number(t.fee) * 100) / 100;
+    const pnl = r4(contracts * ((won ? 1 : 0) - Number(t.price)) - feeTotal);
     await sb.from("crypto15_paper").update({ result: won ? "won" : "lost", contracts, pnl_10: pnl, settled_at: new Date().toISOString() }).eq("id", t.id);
   }
 }
@@ -42,6 +45,29 @@ Deno.serve(async (req) => {
   const out: any = {};
   await settle(sb).catch((e) => (out.settle_error = String(e)));
   if (body.settle_only) return json({ ok: true, out });
+  if (body.mode === "longshot") {
+    for (const coin of Object.keys(SERIES)) {
+      try {
+        const mk = (await get(`${K}/markets?series_ticker=${SERIES[coin]}&status=open&limit=10`)).markets ?? [];
+        const m = mk.filter((x: any) => new Date(x.close_time).getTime() > Date.now()).sort((a: any, b: any) => +new Date(a.close_time) - +new Date(b.close_time))[0];
+        if (!m) continue;
+        const left = (new Date(m.close_time).getTime() - Date.now()) / 60e3;
+        if (left < 1 || left > 13) { out[coin] = `skip (${left.toFixed(1)} min left)`; continue; }
+        const upAsk = dollars(m.yes_ask_dollars, m.yes_ask), downAsk = dollars(m.no_ask_dollars, m.no_ask);
+        const o = new Date(new Date(m.open_time).toLocaleString("en-US", { timeZone: "America/New_York" }));
+        const hm = o.getHours() * 60 + o.getMinutes();
+        const usDay = o.getDay() >= 1 && o.getDay() <= 5 && hm >= 8 * 60 + 15 && hm <= 16 * 60 + 15;
+        const rows: any[] = [];
+        if (upAsk != null && upAsk > 0 && upAsk <= 0.04) rows.push({ rule: "LONGSHOT_UP", side: "UP", price: upAsk });
+        if (downAsk != null && downAsk > 0 && downAsk <= 0.04) rows.push({ rule: "LONGSHOT_DOWN", side: "DOWN", price: downAsk });
+        for (const r of rows)
+          await sb.from("crypto15_paper").upsert({ ...r, coin, ticker: m.ticker, close_time: m.close_time, fee: fee(r.price),
+            minutes_left: r4(left), us_day: usDay }, { onConflict: "ticker,rule", ignoreDuplicates: true });
+        out[coin] = rows.length ? rows.map((r) => `${r.rule} @${r.price}`).join(", ") : "none";
+      } catch (e) { out[coin] = String(e); }
+    }
+    return json({ ok: true, out });
+  }
   await new Promise((r) => setTimeout(r, 8000));   // let minute 5's candle close
   for (const coin of Object.keys(SERIES)) {
     try {
