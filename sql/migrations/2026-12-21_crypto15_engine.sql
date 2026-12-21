@@ -35,3 +35,8 @@ create policy c15s_upd on public.crypto15_settings for update to authenticated u
 create policy c15t_read on public.crypto15_trades for select to authenticated using (exists (select 1 from app_members m where m.user_id = auth.uid() and m.role = 'owner'));
 create policy c15n_read on public.crypto15_snapshots for select to authenticated using (exists (select 1 from app_members m where m.user_id = auth.uid() and m.role = 'owner'));
 select cron.schedule('pbm-crypto15-engine', '* * * * *', $$select net.http_post(url := 'https://ljlzpysnikwbhspzlpmu.supabase.co/functions/v1/pbm-crypto15-engine', body := '{}'::jsonb, headers := jsonb_build_object('Content-Type','application/json','x-pbm-cron',(select value from private_config where key='cron_token')), timeout_milliseconds := 90000)$$);
+-- settings changes need the owner signed in WITH the authenticator (aal2); hard ceilings $25/trade, $250/day
+drop policy if exists c15s_upd on public.crypto15_settings;
+create policy c15s_upd on public.crypto15_settings for update to authenticated
+  using (exists (select 1 from app_members m where m.user_id = auth.uid() and m.role = 'owner') and coalesce(auth.jwt()->>'aal','') = 'aal2')
+  with check (per_trade > 0 and per_trade <= 25 and daily_stop > 0 and daily_stop <= 250);
