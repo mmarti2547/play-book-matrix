@@ -7,6 +7,7 @@
 //   DIP rule (control, expected to lose):  UP price bottomed in minutes 2-4 below 50c and bounced >= 10c       -> buy UP now (was 3-4 / 15c until 12-21 12:05)
 //   LONGSHOT (mode "longshot", every minute): first minute a side's ask is <= 4c with 1-13 min left -> buy it (logged at all hours,
 //            us_day = weekday window opening 8:15a-4:15p ET; backtest: daytime ~break-even to positive, nights/weekends lose)
+//            Since 2026-12-21 12:13 ET long shots are logged ONLY on weekday daytime windows (us_day).
 // Stakes: PEAK/DIP pretend $10, LONGSHOT pretend $2 (from 2026-12-21 10:56 ET, earlier long shots restated at $2).
 // Entry = live ask at that moment + Kalshi fee (0.07*C*p*(1-p), rounded up once per order). Later runs settle finished windows.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -60,6 +61,8 @@ Deno.serve(async (req) => {
         const o = new Date(new Date(m.open_time).toLocaleString("en-US", { timeZone: "America/New_York" }));
         const hm = o.getHours() * 60 + o.getMinutes();
         const usDay = o.getDay() >= 1 && o.getDay() <= 5 && hm >= 8 * 60 + 15 && hm <= 16 * 60 + 15;
+        // 12-21 12:13 ET: long shots only on weekday daytime windows (nights/weekends lost money in the backtest)
+        if (!usDay) { out[coin] = "skip (long shots: weekday 8:15a-4:30p ET only)"; continue; }
         const rows: any[] = [];
         if (upAsk != null && upAsk > 0 && upAsk <= 0.04) rows.push({ rule: "LONGSHOT_UP", side: "UP", price: upAsk });
         if (downAsk != null && downAsk > 0 && downAsk <= 0.04) rows.push({ rule: "LONGSHOT_DOWN", side: "DOWN", price: downAsk });
