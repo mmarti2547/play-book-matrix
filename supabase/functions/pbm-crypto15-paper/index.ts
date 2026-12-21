@@ -3,7 +3,8 @@
 // Runs at minute 5 of every 15-min window (cron :05/:20/:35/:50). For BTC/ETH/SOL/XRP it reads the window's 1-minute Kalshi
 // candles, and logs a pretend $10 trade when:
 //   PEAK rule (the one we're testing): UP price peaked in minutes 3-4 above 50c and has since dropped >= 15c  -> buy DOWN now
-//   DIP rule (control, expected to lose):  UP price bottomed in minutes 3-4 below 50c and bounced >= 15c       -> buy UP now
+//   PEAK_WIDE: same as PEAK but peak in minutes 2-4 and a 12c drop (more trades, thinner edge)
+//   DIP rule (control, expected to lose):  UP price bottomed in minutes 2-4 below 50c and bounced >= 10c       -> buy UP now (was 3-4 / 15c until 12-21 12:05)
 //   LONGSHOT (mode "longshot", every minute): first minute a side's ask is <= 4c with 1-13 min left -> buy it (logged at all hours,
 //            us_day = weekday window opening 8:15a-4:15p ET; backtest: daytime ~break-even to positive, nights/weekends lose)
 // Stakes: PEAK/DIP pretend $10, LONGSHOT pretend $2 (from 2026-12-21 10:56 ET, earlier long shots restated at $2).
@@ -97,7 +98,11 @@ Deno.serve(async (req) => {
       const rows: any[] = [];
       if (hi.e >= 3 && hi.e <= 4 && hi.v > 0.5 && hi.v - midNow >= 0.15 && downAsk >= 0.05 && downAsk <= 0.95)
         rows.push({ rule: "PEAK", side: "DOWN", price: downAsk });
-      if (lo.e >= 3 && lo.e <= 4 && lo.v < 0.5 && midNow - lo.v >= 0.15 && upAsk >= 0.05 && upAsk <= 0.95)
+      // PEAK_WIDE (added 12-21 12:05 ET): peak in minutes 2-4, 12c drop (backtest ~57/day, +2.4%)
+      if (hi.e >= 2 && hi.e <= 4 && hi.v > 0.5 && hi.v - midNow >= 0.12 && downAsk >= 0.05 && downAsk <= 0.95)
+        rows.push({ rule: "PEAK_WIDE", side: "DOWN", price: downAsk });
+      // DIP (control) widened 12-21 12:05 ET: low in minutes 2-4, 10c bounce (backtest still loses, ~61/day)
+      if (lo.e >= 2 && lo.e <= 4 && lo.v < 0.5 && midNow - lo.v >= 0.10 && upAsk >= 0.05 && upAsk <= 0.95)
         rows.push({ rule: "DIP", side: "UP", price: upAsk });
       for (const r of rows)
         await sb.from("crypto15_paper").upsert({ ...r, coin, ticker: m.ticker, close_time: m.close_time, fee: fee(r.price), stake: 10,
