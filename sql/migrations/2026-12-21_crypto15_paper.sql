@@ -12,3 +12,9 @@ select cron.schedule('pbm-crypto15-paper', '5,20,35,50 * * * *', $$select net.ht
 -- Long-shot paper test (every minute; logs first <=4c price per side per window, tagged us_day)
 alter table public.crypto15_paper add column if not exists us_day boolean, add column if not exists minutes_left numeric;
 select cron.schedule('pbm-crypto15-paper-longshot', '* * * * *', $$select net.http_post(url := 'https://ljlzpysnikwbhspzlpmu.supabase.co/functions/v1/pbm-crypto15-paper', body := '{"mode":"longshot"}'::jsonb, headers := jsonb_build_object('Content-Type','application/json','x-pbm-cron',(select value from private_config where key='cron_token')), timeout_milliseconds := 30000)$$);
+
+-- 2026-12-21 10:56 ET: long shots switched to pretend $2 stakes (peak/dip stay $10); earlier long-shot rows restated at $2.
+alter table public.crypto15_paper add column if not exists stake numeric;
+update public.crypto15_paper set stake = case when rule like 'LONGSHOT%' then 2 else 10 end where stake is null;
+update public.crypto15_paper set contracts = floor(stake/(price+fee)) where result is not null;
+update public.crypto15_paper set pnl_10 = round(contracts*((result='won')::int - price) - ceil(contracts*fee*100)/100, 4) where result is not null;

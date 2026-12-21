@@ -6,6 +6,7 @@
 //   DIP rule (control, expected to lose):  UP price bottomed in minutes 3-4 below 50c and bounced >= 15c       -> buy UP now
 //   LONGSHOT (mode "longshot", every minute): first minute a side's ask is <= 4c with 1-13 min left -> buy it (logged at all hours,
 //            us_day = weekday window opening 8:15a-4:15p ET; backtest: daytime ~break-even to positive, nights/weekends lose)
+// Stakes: PEAK/DIP pretend $10, LONGSHOT pretend $2 (from 2026-12-21 10:56 ET, earlier long shots restated at $2).
 // Entry = live ask at that moment + Kalshi fee (0.07*C*p*(1-p), rounded up once per order). Later runs settle finished windows.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -30,7 +31,8 @@ async function settle(sb: any) {
     const res = String(m?.result ?? "").toLowerCase();
     if (!["yes", "no"].includes(res)) continue;
     const won = (t.side === "UP") === (res === "yes");
-    const contracts = Math.floor(10 / (Number(t.price) + Number(t.fee)));
+    const stake = Number(t.stake ?? (String(t.rule).startsWith("LONGSHOT") ? 2 : 10));   // long shots $2, peak/dip $10
+    const contracts = Math.floor(stake / (Number(t.price) + Number(t.fee)));
     const feeTotal = Math.ceil(contracts * Number(t.fee) * 100) / 100;
     const pnl = r4(contracts * ((won ? 1 : 0) - Number(t.price)) - feeTotal);
     await sb.from("crypto15_paper").update({ result: won ? "won" : "lost", contracts, pnl_10: pnl, settled_at: new Date().toISOString() }).eq("id", t.id);
@@ -61,7 +63,7 @@ Deno.serve(async (req) => {
         if (upAsk != null && upAsk > 0 && upAsk <= 0.04) rows.push({ rule: "LONGSHOT_UP", side: "UP", price: upAsk });
         if (downAsk != null && downAsk > 0 && downAsk <= 0.04) rows.push({ rule: "LONGSHOT_DOWN", side: "DOWN", price: downAsk });
         for (const r of rows)
-          await sb.from("crypto15_paper").upsert({ ...r, coin, ticker: m.ticker, close_time: m.close_time, fee: fee(r.price),
+          await sb.from("crypto15_paper").upsert({ ...r, coin, ticker: m.ticker, close_time: m.close_time, fee: fee(r.price), stake: 2,
             minutes_left: r4(left), us_day: usDay }, { onConflict: "ticker,rule", ignoreDuplicates: true });
         out[coin] = rows.length ? rows.map((r) => `${r.rule} @${r.price}`).join(", ") : "none";
       } catch (e) { out[coin] = String(e); }
@@ -98,7 +100,7 @@ Deno.serve(async (req) => {
       if (lo.e >= 3 && lo.e <= 4 && lo.v < 0.5 && midNow - lo.v >= 0.15 && upAsk >= 0.05 && upAsk <= 0.95)
         rows.push({ rule: "DIP", side: "UP", price: upAsk });
       for (const r of rows)
-        await sb.from("crypto15_paper").upsert({ ...r, coin, ticker: m.ticker, close_time: m.close_time, fee: fee(r.price),
+        await sb.from("crypto15_paper").upsert({ ...r, coin, ticker: m.ticker, close_time: m.close_time, fee: fee(r.price), stake: 10,
           peak: r4(hi.v), peak_min: hi.e, low: r4(lo.v), low_min: lo.e, mid_now: r4(midNow) }, { onConflict: "ticker,rule", ignoreDuplicates: true });
       out[coin] = rows.length ? rows.map((r) => `${r.rule} ${r.side} @${r.price}`).join(", ") : "no signal";
     } catch (e) { out[coin] = String(e); }
