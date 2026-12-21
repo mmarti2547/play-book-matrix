@@ -98,6 +98,10 @@ Deno.serve(async (req) => {
       const upBid = dollars(m.yes_bid_dollars, m.yes_bid);
       if (upAsk == null || downAsk == null || upBid == null) { out[coin] = "no prices"; continue; }
       const midNow = (upAsk + upBid) / 2;
+      // us_day tag for every rule (12-21 6:40 PM ET) so the scoreboard can split day vs night
+      const oET = new Date(new Date(m.open_time).toLocaleString("en-US", { timeZone: "America/New_York" }));
+      const hmET = oET.getHours() * 60 + oET.getMinutes();
+      const usDayW = oET.getDay() >= 1 && oET.getDay() <= 5 && hmET >= 8 * 60 + 15 && hmET <= 16 * 60 + 15;
       const rows: any[] = [];
       if (hi.e >= 3 && hi.e <= 4 && hi.v > 0.5 && hi.v - midNow >= 0.15 && downAsk >= 0.05 && downAsk <= 0.95)
         rows.push({ rule: "PEAK", side: "DOWN", price: downAsk });
@@ -108,7 +112,7 @@ Deno.serve(async (req) => {
       if (lo.e >= 2 && lo.e <= 4 && lo.v < 0.5 && midNow - lo.v >= 0.10 && upAsk >= 0.05 && upAsk <= 0.95)
         rows.push({ rule: "DIP", side: "UP", price: upAsk });
       for (const r of rows)
-        await sb.from("crypto15_paper").upsert({ ...r, coin, ticker: m.ticker, close_time: m.close_time, fee: fee(r.price), stake: 10,
+        await sb.from("crypto15_paper").upsert({ ...r, coin, ticker: m.ticker, close_time: m.close_time, fee: fee(r.price), stake: 10, us_day: usDayW,
           peak: r4(hi.v), peak_min: hi.e, low: r4(lo.v), low_min: lo.e, mid_now: r4(midNow) }, { onConflict: "ticker,rule", ignoreDuplicates: true });
       out[coin] = rows.length ? rows.map((r) => `${r.rule} ${r.side} @${r.price}`).join(", ") : "no signal";
     } catch (e) { out[coin] = String(e); }

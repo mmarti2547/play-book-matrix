@@ -18,3 +18,8 @@ alter table public.crypto15_paper add column if not exists stake numeric;
 update public.crypto15_paper set stake = case when rule like 'LONGSHOT%' then 2 else 10 end where stake is null;
 update public.crypto15_paper set contracts = floor(stake/(price+fee)) where result is not null;
 update public.crypto15_paper set pnl_10 = round(contracts*((result='won')::int - price) - ceil(contracts*fee*100)/100, 4) where result is not null;
+
+-- 2026-12-21 6:40 PM ET: every paper row tagged day/night (us_day) for the day-vs-night scoreboard split
+update crypto15_paper set us_day = (extract(dow from ((close_time - interval '15 minutes') at time zone 'America/New_York')) between 1 and 5
+  and to_char((close_time - interval '15 minutes') at time zone 'America/New_York','HH24:MI') between '08:15' and '16:15')
+where us_day is null;
