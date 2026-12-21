@@ -40,7 +40,7 @@ Deno.serve(async (req) => {
   const maxDays = Number(body.max_days ?? 21);
   const oldest = Date.now() - maxDays * 86400e3;
   const started = Date.now(); const out: any = {};
-  for (const coin of Object.keys(SERIES)) {
+  for (const coin of Object.keys(SERIES).filter((c) => !body.coin || c === body.coin)) {
     const { data: pr } = await sb.from("crypto15_hist_progress").select("*").eq("coin", coin).maybeSingle();
     if (pr?.done) { out[coin] = "done"; continue; }
     let cursor = pr?.cursor ?? "", added = 0, done = false;
