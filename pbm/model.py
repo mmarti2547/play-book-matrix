@@ -24,11 +24,22 @@ def _fw():
 def fit(train: pd.DataFrame):
     tr = train.dropna(subset=["home_win"])
     X, y = tr[FEATURES].astype(float), tr.home_win.astype(int)
-    clf = XGBClassifier(**CLF_PARAMS, monotone_constraints=tuple(MONOTONE[f] for f in FEATURES))
-    clf.fit(X, y, feature_weights=_fw())
-    reg = XGBRegressor(**REG_PARAMS, monotone_constraints=tuple(MONOTONE[f] for f in FEATURES))
-    reg.fit(tr[FEATURES].astype(float), tr.result.astype(float), feature_weights=_fw())
+    mono = tuple(MONOTONE[f] for f in FEATURES)
+    clf = _fit_weighted(XGBClassifier, CLF_PARAMS, mono, X, y)
+    reg = _fit_weighted(XGBRegressor, REG_PARAMS, mono, tr[FEATURES].astype(float), tr.result.astype(float))
     return clf, reg
+
+
+def _fit_weighted(cls, params, mono, X, y):
+    # 2026-12-21: newer xgboost (3.x) moved feature_weights from fit() to the constructor; support both.
+    try:
+        m = cls(**params, monotone_constraints=mono, feature_weights=_fw())
+        m.fit(X, y)
+        return m
+    except TypeError:
+        m = cls(**params, monotone_constraints=mono)
+        m.fit(X, y, feature_weights=_fw())
+        return m
 
 
 def predict(clf, reg, df: pd.DataFrame) -> pd.DataFrame:
