@@ -23,3 +23,6 @@ update public.crypto15_paper set pnl_10 = round(contracts*((result='won')::int -
 update crypto15_paper set us_day = (extract(dow from ((close_time - interval '15 minutes') at time zone 'America/New_York')) between 1 and 5
   and to_char((close_time - interval '15 minutes') at time zone 'America/New_York','HH24:MI') between '08:15' and '16:15')
 where us_day is null;
+
+-- 2026-12-22 11:30 ET: comparison flag for a filtered long-shot set (no XRP, price 2-4c)
+alter table public.crypto15_paper add column if not exists ls_filtered boolean generated always as (rule in ('LONGSHOT_UP','LONGSHOT_DOWN') and coin <> 'XRP' and price >= 0.02) stored;
