@@ -3,6 +3,7 @@
 // Runs at minute 5 of every 15-min window (cron :05/:20/:35/:50). For BTC/ETH/SOL/XRP it reads the window's 1-minute Kalshi
 // candles, and logs a pretend $10 trade when:
 //   PEAK rule (the one we're testing): UP price peaked in minutes 3-4 above 50c and has since dropped >= 15c  -> buy DOWN now
+//   PEAK_REV: same signal as PEAK but buys UP ("Peak Rule Reversed", added 12-23)
 //   PEAK_WIDE: same as PEAK but peak in minutes 2-4 and a 12c drop (more trades, thinner edge)
 //   DIP rule (control, expected to lose):  UP price bottomed in minutes 2-4 below 50c and bounced >= 10c       -> buy UP now (was 3-4 / 15c until 12-21 12:05)
 //   LONGSHOT (mode "longshot", every minute): first minute a side's ask is <= 4c with 1-13 min left -> buy it (logged at all hours,
@@ -105,6 +106,9 @@ Deno.serve(async (req) => {
       const rows: any[] = [];
       if (hi.e >= 3 && hi.e <= 4 && hi.v > 0.5 && hi.v - midNow >= 0.15 && downAsk >= 0.05 && downAsk <= 0.95)
         rows.push({ rule: "PEAK", side: "DOWN", price: downAsk });
+      // PEAK_REV (added 12-23 11:55 PM ET, "Peak Rule Reversed"): same signal as PEAK, but buy UP instead of DOWN
+      if (hi.e >= 3 && hi.e <= 4 && hi.v > 0.5 && hi.v - midNow >= 0.15 && upAsk >= 0.05 && upAsk <= 0.95)
+        rows.push({ rule: "PEAK_REV", side: "UP", price: upAsk });
       // PEAK_WIDE (added 12-21 12:05 ET): peak in minutes 2-4, 12c drop (backtest ~57/day, +2.4%)
       if (hi.e >= 2 && hi.e <= 4 && hi.v > 0.5 && hi.v - midNow >= 0.12 && downAsk >= 0.05 && downAsk <= 0.95)
         rows.push({ rule: "PEAK_WIDE", side: "DOWN", price: downAsk });
@@ -119,3 +123,4 @@ Deno.serve(async (req) => {
   }
   return json({ ok: true, out });
 });
+
