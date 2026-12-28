@@ -9,6 +9,7 @@
 //   LONGSHOT (mode "longshot", every minute): first minute a side's ask is <= 4c with 1-13 min left -> buy it (logged at all hours,
 //            us_day = weekday window opening 8:15a-4:15p ET; backtest: daytime ~break-even to positive, nights/weekends lose)
 //            Since 2026-12-21 12:13 ET long shots are logged ONLY on weekday daytime windows (us_day).
+// 2026-12-28: peak rules retired; long shots skip US market holidays.
 // Stakes: PEAK/DIP pretend $10, LONGSHOT pretend $2 (from 2026-12-21 10:56 ET, earlier long shots restated at $2).
 // Entry = live ask at that moment + Kalshi fee (0.07*C*p*(1-p), rounded up once per order). Later runs settle finished windows.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -20,6 +21,9 @@ const num = (v: unknown) => (v == null || v === "" ? null : Number.isFinite(Numb
 const dollars = (d: unknown, c: unknown) => (num(d) != null ? Number(d) : num(c) != null ? Number(c) / 100 : null);
 const fee = (p: number) => 0.07 * p * (1 - p);   // per contract, unrounded; the order total is rounded up to the cent
 const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
+// US stock-market holidays (ET dates). Long shots skip these days: crypto trades like a quiet weekend (12-28: Christmas Day UP long shots 0 for 37).
+const MARKET_HOLIDAYS = new Set(["2026-12-25", "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24"]);
+const etDate = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 async function get(url: string) {
   const r = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "pbm-crypto15-paper" } });
   if (!r.ok) throw new Error(`${r.status} ${url.slice(0, 100)}`);
@@ -64,6 +68,8 @@ Deno.serve(async (req) => {
         const usDay = o.getDay() >= 1 && o.getDay() <= 5 && hm >= 8 * 60 + 15 && hm <= 16 * 60 + 15;
         // 12-21 12:13 ET: long shots only on weekday daytime windows (nights/weekends lost money in the backtest)
         if (!usDay) { out[coin] = "skip (long shots: weekday 8:15a-4:30p ET only)"; continue; }
+        // 12-28: no long shots on US market holidays
+        if (MARKET_HOLIDAYS.has(etDate(new Date(m.open_time)))) { out[coin] = "skip (market holiday)"; continue; }
         const rows: any[] = [];
         if (upAsk != null && upAsk > 0 && upAsk <= 0.04) rows.push({ rule: "LONGSHOT_UP", side: "UP", price: upAsk });
         if (downAsk != null && downAsk > 0 && downAsk <= 0.04) rows.push({ rule: "LONGSHOT_DOWN", side: "DOWN", price: downAsk });
@@ -104,13 +110,15 @@ Deno.serve(async (req) => {
       const hmET = oET.getHours() * 60 + oET.getMinutes();
       const usDayW = oET.getDay() >= 1 && oET.getDay() <= 5 && hmET >= 8 * 60 + 15 && hmET <= 16 * 60 + 15;
       const rows: any[] = [];
-      if (hi.e >= 3 && hi.e <= 4 && hi.v > 0.5 && hi.v - midNow >= 0.15 && downAsk >= 0.05 && downAsk <= 0.95)
+      // 12-28: PEAK, PEAK_REV and PEAK_WIDE retired after the 1-week review (all lost: -10.5%, -9.0%, -6.8%); history kept
+      const RETIRED = true;
+      if (!RETIRED && hi.e >= 3 && hi.e <= 4 && hi.v > 0.5 && hi.v - midNow >= 0.15 && downAsk >= 0.05 && downAsk <= 0.95)
         rows.push({ rule: "PEAK", side: "DOWN", price: downAsk });
       // PEAK_REV (added 12-23 11:55 PM ET, "Peak Rule Reversed"): same signal as PEAK, but buy UP instead of DOWN
-      if (hi.e >= 3 && hi.e <= 4 && hi.v > 0.5 && hi.v - midNow >= 0.15 && upAsk >= 0.05 && upAsk <= 0.95)
+      if (!RETIRED && hi.e >= 3 && hi.e <= 4 && hi.v > 0.5 && hi.v - midNow >= 0.15 && upAsk >= 0.05 && upAsk <= 0.95)
         rows.push({ rule: "PEAK_REV", side: "UP", price: upAsk });
       // PEAK_WIDE (added 12-21 12:05 ET): peak in minutes 2-4, 12c drop (backtest ~57/day, +2.4%)
-      if (hi.e >= 2 && hi.e <= 4 && hi.v > 0.5 && hi.v - midNow >= 0.12 && downAsk >= 0.05 && downAsk <= 0.95)
+      if (!RETIRED && hi.e >= 2 && hi.e <= 4 && hi.v > 0.5 && hi.v - midNow >= 0.12 && downAsk >= 0.05 && downAsk <= 0.95)
         rows.push({ rule: "PEAK_WIDE", side: "DOWN", price: downAsk });
       // DIP (control) widened 12-21 12:05 ET: low in minutes 2-4, 10c bounce (backtest still loses, ~61/day)
       if (lo.e >= 2 && lo.e <= 4 && lo.v < 0.5 && midNow - lo.v >= 0.10 && upAsk >= 0.05 && upAsk <= 0.95)
